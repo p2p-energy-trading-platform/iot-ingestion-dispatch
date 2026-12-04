@@ -308,7 +308,6 @@ func (c *Consumer) onLost(_ context.Context, _ *kgo.Client, lost map[string][]in
 	c.observeAssigned()
 }
 
-
 // takeWorkers removes and returns workers for the given partitions; a nil
 // filter takes all of them.
 func (c *Consumer) takeWorkers(filter map[string][]int32) []*partitionWorker {

@@ -102,7 +102,7 @@ func (h *HeartbeatHandler) HandleRecord(ctx context.Context, key, value []byte) 
 	started := time.Now()
 	err = h.store.ApplyHeartbeat(ctx, hb, receivedAt)
 	observeStore(h.metrics, storePostgres, "apply_heartbeat", started, err)
-	
+
 	if err != nil {
 		return fmt.Errorf("persist heartbeat for %s: %w", hb.HouseID, err)
 	}

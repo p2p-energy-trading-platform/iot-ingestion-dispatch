@@ -86,12 +86,12 @@ type Metrics interface {
 // NopMetrics is the default when no instrumentation is wired.
 type NopMetrics struct{}
 
-func (NopMetrics) ObserveRecord(string, string, time.Duration) {}
-func (NopMetrics) ObserveFailureRecorded(string, string)       {}
-func (NopMetrics) ObserveRetry(string)                         {}
-func (NopMetrics) ObserveCommit(time.Duration, bool)           {}
-func (NopMetrics) ObserveRebalance(string)                     {}
-func (NopMetrics) ObserveCacheDegraded(string)                 {}
+func (NopMetrics) ObserveRecord(string, string, time.Duration)                 {}
+func (NopMetrics) ObserveFailureRecorded(string, string)                       {}
+func (NopMetrics) ObserveRetry(string)                                         {}
+func (NopMetrics) ObserveCommit(time.Duration, bool)                           {}
+func (NopMetrics) ObserveRebalance(string)                                     {}
+func (NopMetrics) ObserveCacheDegraded(string)                                 {}
 func (NopMetrics) ObserveConsumerLag(string, int32, int64)                     {}
 func (NopMetrics) ForgetPartition(string, int32)                               {}
 func (NopMetrics) ObserveFetchError(string)                                    {}

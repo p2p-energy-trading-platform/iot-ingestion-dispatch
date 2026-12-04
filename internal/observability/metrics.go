@@ -1,12 +1,12 @@
 package observability
 
 import (
-	"net/http"
-	"time"
-    "strconv"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"net/http"
+	"strconv"
+	"time"
 )
 
 // Metrics owns the service's Prometheus registry. No label value is ever a
@@ -32,7 +32,7 @@ type Metrics struct {
 	unresolvedFailures prometheus.Gauge
 	oldestUnresolved   prometheus.Gauge
 	dependencyUp       *prometheus.GaugeVec
-	
+
 	consumerLag        *prometheus.GaugeVec
 	fetchErrors        *prometheus.CounterVec
 	assignedPartitions prometheus.Gauge
@@ -79,7 +79,7 @@ func NewMetrics() *Metrics {
 			Help: "Records acknowledged after a failed Redis update under the async-repair policy.",
 		}, []string{"topic"}),
 
-			consumerLag: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		consumerLag: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: "iot_ingestion", Name: "consumer_lag",
 			Help: "Records behind the broker high watermark, by topic and partition.",
 		}, []string{"topic", "partition"}),
