@@ -93,7 +93,9 @@ func (h *MeterHandler) HandleRecord(ctx context.Context, key, value []byte) erro
 	}
 
 	// 3-6. Transactional, immutable insert (parent + storage assets).
+	started := time.Now()
 	inserted, err := h.writer.InsertMeterReading(ctx, reading)
+	observeStore(h.metrics, storePostgres, "insert_meter_reading", started, err)
 	if err != nil {
 		return fmt.Errorf("persist meter reading %s seq %d: %w", reading.MeterID, reading.Seq, err)
 	}
@@ -105,7 +107,9 @@ func (h *MeterHandler) HandleRecord(ctx context.Context, key, value []byte) erro
 	// 7. Latest state, only if newer. Runs on replays as well, in case a
 	// previous attempt committed to Postgres but failed here.
 	projection := toMeterProjection(reading)
+	started = time.Now()
 	applied, err := h.latest.SetLatestIfNewer(ctx, projection)
+	observeStore(h.metrics, storeRedis, "set_latest_if_newer", started, err)
 	if err != nil {
 		err = fmt.Errorf("update latest state for %s: %w", reading.MeterID, err)
 		return absorbCacheError(h.policy, h.metrics, h.logger, h.topic, err)
