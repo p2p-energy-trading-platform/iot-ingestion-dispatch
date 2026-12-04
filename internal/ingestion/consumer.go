@@ -200,6 +200,7 @@ func (c *Consumer) Run(ctx context.Context) error {
 		}
 
 		fetches.EachError(func(topic string, partition int32, err error) {
+			c.config.Metrics.ObserveFetchError(topic)
 			c.logger.Error("kafka fetch error",
 				"topic", topic, "partition", partition, "error", err)
 		})
@@ -237,6 +238,9 @@ func (c *Consumer) dispatch(ctx context.Context, fetches kgo.Fetches) error {
 				"partition", tp.String(), "count", len(p.Records))
 			return
 		}
+
+		worker.noteHighWatermark(p.HighWatermark)
+		worker.observeLag(p.Records[0].Offset)
 
 		if err := worker.enqueue(ctx, p.Records); err != nil {
 			if errors.Is(err, errWorkerStopped) {
@@ -286,6 +290,7 @@ func (c *Consumer) onAssigned(_ context.Context, _ *kgo.Client, assigned map[str
 			c.logger.Info("partition assigned", "partition", tp.String())
 		}
 	}
+	c.config.Metrics.SetAssignedPartitions(len(c.workers))
 }
 
 // onRevoked lets the record currently being handled finish and commits the
@@ -293,13 +298,16 @@ func (c *Consumer) onAssigned(_ context.Context, _ *kgo.Client, assigned map[str
 func (c *Consumer) onRevoked(_ context.Context, _ *kgo.Client, revoked map[string][]int32) {
 	c.config.Metrics.ObserveRebalance("revoked")
 	c.stopWorkers(c.takeWorkers(revoked), false)
+	c.observeAssigned()
 }
 
 // onLost aborts in-flight handlers: commits would be rejected anyway.
 func (c *Consumer) onLost(_ context.Context, _ *kgo.Client, lost map[string][]int32) {
 	c.config.Metrics.ObserveRebalance("lost")
 	c.stopWorkers(c.takeWorkers(lost), true)
+	c.observeAssigned()
 }
+
 
 // takeWorkers removes and returns workers for the given partitions; a nil
 // filter takes all of them.
@@ -356,11 +364,19 @@ func (c *Consumer) fatal() error {
 	return c.fatalErr
 }
 
+func (c *Consumer) observeAssigned() {
+	c.mu.Lock()
+	n := len(c.workers)
+	c.mu.Unlock()
+	c.config.Metrics.SetAssignedPartitions(n)
+}
+
 // Close stops all workers gracefully (committing finished work), then
 // leaves the group. Safe to call more than once.
 func (c *Consumer) Close() {
 	c.closeOnce.Do(func() {
 		c.stopWorkers(c.takeWorkers(nil), false)
+		c.observeAssigned()
 		c.workerCancel()
 		c.fatalCancel()
 		c.client.CloseAllowingRebalance()
