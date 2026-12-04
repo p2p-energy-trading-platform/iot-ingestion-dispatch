@@ -19,7 +19,6 @@ const (
 	earliestOffset int64 = -2
 )
 
-
 func (c *Consumer) reportLag(ctx context.Context) {
 	ticker := time.NewTicker(lagInterval)
 	defer ticker.Stop()

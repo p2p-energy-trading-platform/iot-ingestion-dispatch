@@ -126,7 +126,6 @@ func observeStore(m Metrics, store, operation string, started time.Time, err err
 	m.ObserveStoreOperation(store, operation, storeResult(err), time.Since(started))
 }
 
-
 func storeResult(err error) string {
 	switch {
 	case err == nil:
