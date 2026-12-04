@@ -3,6 +3,8 @@ package ingestion
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -13,9 +15,17 @@ import (
 type countingMetrics struct {
 	NopMetrics
 	degraded map[string]int
+	store    map[string]int
 }
 
 func (m *countingMetrics) ObserveCacheDegraded(topic string) { m.degraded[topic]++ }
+
+func (m *countingMetrics) ObserveStoreOperation(store, op, result string, _ time.Duration) {
+	if m.store == nil {
+		m.store = map[string]int{}
+	}
+	m.store[store+"/"+op+"/"+result]++
+}
 
 func TestMeterHandlerRejectsOversizedRecordBeforeAnyWork(t *testing.T) {
 	w, l := &fakeWriter{}, &fakeLatest{}
@@ -134,5 +144,62 @@ func TestHeartbeatHandlerRejectsOversizedRecord(t *testing.T) {
 	}
 	if len(store.calls) != 0 || len(cache.calls) != 0 {
 		t.Fatal("stores were called for an oversized heartbeat")
+	}
+}
+
+func TestMeterHandlerObservesStoreOperations(t *testing.T) {
+	m := &countingMetrics{degraded: map[string]int{}}
+	h := newTestMeterHandler(&fakeWriter{}, &fakeLatest{}).
+		WithCachePolicy(CacheRequired, "iot.meter-readings", m)
+
+	if err := h.HandleRecord(context.Background(), nil, []byte(validMeterJSON())); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"postgres/insert_meter_reading/ok",
+		"redis/set_latest_if_newer/ok",
+	} {
+		if m.store[want] != 1 {
+			t.Errorf("store operation %q = %d, want 1", want, m.store[want])
+		}
+	}
+}
+
+func TestStoreResultSeparatesStoreTroubleFromOtherErrors(t *testing.T) {
+	for want, err := range map[string]error{
+		"ok":       nil,
+		"rejected": fmt.Errorf("apply: %w", domain.ErrHouseIdentity),
+		"canceled": fmt.Errorf("apply: %w", context.Canceled),
+		"error":    fmt.Errorf("apply: %w", context.DeadlineExceeded),
+	} {
+		if got := storeResult(err); got != want {
+			t.Errorf("storeResult(%v) = %q, want %q", err, got, want)
+		}
+	}
+}
+
+func TestFetchErrorLabelNamesGroupErrors(t *testing.T) {
+	if got := fetchErrorLabel(""); got != "group" {
+		t.Errorf("label = %q, want group", got)
+	}
+	if got := fetchErrorLabel("iot.heartbeats"); got != "iot.heartbeats" {
+		t.Errorf("label = %q, want the topic", got)
+	}
+}
+
+type fakeRegistrar struct{}
+
+func (fakeRegistrar) RegisterHouse(context.Context, domain.HouseRegistration) (string, error) {
+	return "created", nil
+}
+
+func TestActuationHandlerObservesHouseRegistration(t *testing.T) {
+	m := &countingMetrics{}
+	h := NewActuationHandler(fakeRegistrar{}, slog.New(slog.DiscardHandler)).WithMetrics(m)
+	if err := h.HandleRecord(context.Background(), nil, []byte(`{"event_type":"METER_REGISTERED"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.store["postgres/register_house/ok"]; got != 1 {
+		t.Errorf("register_house observations = %d, want 1", got)
 	}
 }

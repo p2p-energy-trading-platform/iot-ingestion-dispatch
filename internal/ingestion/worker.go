@@ -184,7 +184,12 @@ func (w *partitionWorker) processBatch(recs []*kgo.Record) bool {
 	case <-w.ctx.Done():
 		return true
 	}
-	defer func() { <-w.deps.slots }()
+
+	w.metrics().AddHandlersInFlight(1)
+	defer func() {
+		w.metrics().AddHandlersInFlight(-1)
+		<-w.deps.slots
+	}()
 
 	processed := 0
 	for _, rec := range recs {

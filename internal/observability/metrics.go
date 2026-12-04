@@ -1,12 +1,12 @@
 package observability
 
 import (
-	"net/http"
-	"time"
-
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
+	"net/http"
+	"strconv"
+	"time"
 )
 
 // Metrics owns the service's Prometheus registry. No label value is ever a
@@ -32,6 +32,12 @@ type Metrics struct {
 	unresolvedFailures prometheus.Gauge
 	oldestUnresolved   prometheus.Gauge
 	dependencyUp       *prometheus.GaugeVec
+
+	consumerLag        *prometheus.GaugeVec
+	fetchErrors        *prometheus.CounterVec
+	assignedPartitions prometheus.Gauge
+	handlersInFlight   prometheus.Gauge
+	storeDuration      *prometheus.HistogramVec
 }
 
 func NewMetrics() *Metrics {
@@ -73,6 +79,28 @@ func NewMetrics() *Metrics {
 			Help: "Records acknowledged after a failed Redis update under the async-repair policy.",
 		}, []string{"topic"}),
 
+		consumerLag: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Namespace: "iot_ingestion", Name: "consumer_lag",
+			Help: "Records not yet committed, by topic and partition.",
+		}, []string{"topic", "partition"}),
+		fetchErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
+			Namespace: "iot_ingestion", Name: "kafka_fetch_errors_total",
+			Help: "Kafka fetch errors, by topic (group for consumer-group errors).",
+		}, []string{"topic"}),
+		assignedPartitions: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: "iot_ingestion", Name: "assigned_partitions",
+			Help: "Topic-partitions currently owned by this instance.",
+		}),
+		handlersInFlight: prometheus.NewGauge(prometheus.GaugeOpts{
+			Namespace: "iot_ingestion", Name: "handlers_in_flight",
+			Help: "Partition workers currently holding a handler slot.",
+		}),
+		storeDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
+			Namespace: "iot_ingestion", Name: "store_operation_seconds",
+			Help:    "Postgres and Redis write duration by store, operation and result (ok, rejected, canceled, error).",
+			Buckets: prometheus.ExponentialBuckets(0.001, 2, 14),
+		}, []string{"store", "operation", "result"}),
+
 		registryGrids: prometheus.NewGauge(prometheus.GaugeOpts{
 			Namespace: "iot_ingestion", Name: "grid_registry_size",
 			Help: "Grids in the live admission snapshot.",
@@ -110,6 +138,7 @@ func NewMetrics() *Metrics {
 		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
 		m.records, m.recordDuration, m.retries, m.failuresRecords, m.commits, m.commitDuration,
 		m.rebalances, m.cacheDegraded,
+		m.consumerLag, m.fetchErrors, m.assignedPartitions, m.handlersInFlight, m.storeDuration,
 		m.registryGrids, m.registryRefreshes, m.registryRefreshTime, m.registryLastSuccess,
 		m.unresolvedFailures, m.oldestUnresolved, m.dependencyUp,
 	)
@@ -149,6 +178,24 @@ func (m *Metrics) ObserveCommit(took time.Duration, ok bool) {
 func (m *Metrics) ObserveRebalance(kind string) { m.rebalances.WithLabelValues(kind).Inc() }
 
 func (m *Metrics) ObserveCacheDegraded(topic string) { m.cacheDegraded.WithLabelValues(topic).Inc() }
+
+func (m *Metrics) ObserveConsumerLag(topic string, partition int32, lag int64) {
+	m.consumerLag.WithLabelValues(topic, strconv.Itoa(int(partition))).Set(float64(lag))
+}
+
+func (m *Metrics) ForgetPartition(topic string, partition int32) {
+	m.consumerLag.DeleteLabelValues(topic, strconv.Itoa(int(partition)))
+}
+
+func (m *Metrics) ObserveFetchError(topic string) { m.fetchErrors.WithLabelValues(topic).Inc() }
+
+func (m *Metrics) SetAssignedPartitions(count int) { m.assignedPartitions.Set(float64(count)) }
+
+func (m *Metrics) AddHandlersInFlight(delta int) { m.handlersInFlight.Add(float64(delta)) }
+
+func (m *Metrics) ObserveStoreOperation(store, operation, result string, took time.Duration) {
+	m.storeDuration.WithLabelValues(store, operation, result).Observe(took.Seconds())
+}
 
 // --- admission.RegistryMetrics ---
 

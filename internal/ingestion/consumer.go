@@ -188,6 +188,8 @@ func (c *Consumer) Run(ctx context.Context) error {
 	stop := context.AfterFunc(c.fatalCtx, cancel)
 	defer stop()
 
+	go c.reportLag(runCtx)
+
 	for {
 		fetches := c.client.PollFetches(runCtx)
 
@@ -200,6 +202,7 @@ func (c *Consumer) Run(ctx context.Context) error {
 		}
 
 		fetches.EachError(func(topic string, partition int32, err error) {
+			c.config.Metrics.ObserveFetchError(fetchErrorLabel(topic))
 			c.logger.Error("kafka fetch error",
 				"topic", topic, "partition", partition, "error", err)
 		})
@@ -210,6 +213,13 @@ func (c *Consumer) Run(ctx context.Context) error {
 			return c.runResult(ctx)
 		}
 	}
+}
+
+func fetchErrorLabel(topic string) string {
+	if topic == "" {
+		return "group"
+	}
+	return topic
 }
 
 func (c *Consumer) runResult(ctx context.Context) error {
@@ -286,6 +296,7 @@ func (c *Consumer) onAssigned(_ context.Context, _ *kgo.Client, assigned map[str
 			c.logger.Info("partition assigned", "partition", tp.String())
 		}
 	}
+	c.config.Metrics.SetAssignedPartitions(len(c.workers))
 }
 
 // onRevoked lets the record currently being handled finish and commits the
@@ -293,12 +304,14 @@ func (c *Consumer) onAssigned(_ context.Context, _ *kgo.Client, assigned map[str
 func (c *Consumer) onRevoked(_ context.Context, _ *kgo.Client, revoked map[string][]int32) {
 	c.config.Metrics.ObserveRebalance("revoked")
 	c.stopWorkers(c.takeWorkers(revoked), false)
+	c.observeAssigned()
 }
 
 // onLost aborts in-flight handlers: commits would be rejected anyway.
 func (c *Consumer) onLost(_ context.Context, _ *kgo.Client, lost map[string][]int32) {
 	c.config.Metrics.ObserveRebalance("lost")
 	c.stopWorkers(c.takeWorkers(lost), true)
+	c.observeAssigned()
 }
 
 // takeWorkers removes and returns workers for the given partitions; a nil
@@ -312,6 +325,7 @@ func (c *Consumer) takeWorkers(filter map[string][]int32) []*partitionWorker {
 		for tp, w := range c.workers {
 			taken = append(taken, w)
 			delete(c.workers, tp)
+			c.config.Metrics.ForgetPartition(tp.topic, tp.partition)
 		}
 		return taken
 	}
@@ -322,6 +336,7 @@ func (c *Consumer) takeWorkers(filter map[string][]int32) []*partitionWorker {
 			if w, ok := c.workers[tp]; ok {
 				taken = append(taken, w)
 				delete(c.workers, tp)
+				c.config.Metrics.ForgetPartition(tp.topic, tp.partition)
 				c.logger.Info("partition released", "partition", tp.String())
 			}
 		}
@@ -356,11 +371,19 @@ func (c *Consumer) fatal() error {
 	return c.fatalErr
 }
 
+func (c *Consumer) observeAssigned() {
+	c.mu.Lock()
+	n := len(c.workers)
+	c.mu.Unlock()
+	c.config.Metrics.SetAssignedPartitions(n)
+}
+
 // Close stops all workers gracefully (committing finished work), then
 // leaves the group. Safe to call more than once.
 func (c *Consumer) Close() {
 	c.closeOnce.Do(func() {
 		c.stopWorkers(c.takeWorkers(nil), false)
+		c.observeAssigned()
 		c.workerCancel()
 		c.fatalCancel()
 		c.client.CloseAllowingRebalance()

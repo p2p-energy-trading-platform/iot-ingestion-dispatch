@@ -1,6 +1,8 @@
 package ingestion
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -71,17 +73,34 @@ type Metrics interface {
 	ObserveCommit(took time.Duration, ok bool)
 	ObserveRebalance(kind string)
 	ObserveCacheDegraded(topic string)
+	// ObserveConsumerLag reports records in the partition not yet committed.
+	ObserveConsumerLag(topic string, partition int32, lag int64)
+	// ForgetPartition drops a partition's series once this instance no longer owns it.
+	ForgetPartition(topic string, partition int32)
+	ObserveFetchError(topic string)
+	SetAssignedPartitions(count int)
+	// AddHandlersInFlight counts partition workers holding a handler slot.
+	AddHandlersInFlight(delta int)
+	// ObserveStoreOperation: store is "postgres" or "redis", result is "ok",
+	// "rejected", "canceled" or "error".
+	ObserveStoreOperation(store, operation, result string, took time.Duration)
 }
 
 // NopMetrics is the default when no instrumentation is wired.
 type NopMetrics struct{}
 
-func (NopMetrics) ObserveRecord(string, string, time.Duration) {}
-func (NopMetrics) ObserveFailureRecorded(string, string)       {}
-func (NopMetrics) ObserveRetry(string)                         {}
-func (NopMetrics) ObserveCommit(time.Duration, bool)           {}
-func (NopMetrics) ObserveRebalance(string)                     {}
-func (NopMetrics) ObserveCacheDegraded(string)                 {}
+func (NopMetrics) ObserveRecord(string, string, time.Duration)                 {}
+func (NopMetrics) ObserveFailureRecorded(string, string)                       {}
+func (NopMetrics) ObserveRetry(string)                                         {}
+func (NopMetrics) ObserveCommit(time.Duration, bool)                           {}
+func (NopMetrics) ObserveRebalance(string)                                     {}
+func (NopMetrics) ObserveCacheDegraded(string)                                 {}
+func (NopMetrics) ObserveConsumerLag(string, int32, int64)                     {}
+func (NopMetrics) ForgetPartition(string, int32)                               {}
+func (NopMetrics) ObserveFetchError(string)                                    {}
+func (NopMetrics) SetAssignedPartitions(int)                                   {}
+func (NopMetrics) AddHandlersInFlight(int)                                     {}
+func (NopMetrics) ObserveStoreOperation(string, string, string, time.Duration) {}
 
 var _ Metrics = NopMetrics{}
 
@@ -95,4 +114,27 @@ func absorbCacheError(policy CachePolicy, metrics Metrics, logger *slog.Logger, 
 	logger.Warn("redis projection update failed; acknowledging after durable write (async-repair policy)",
 		"topic", topic, "error", err)
 	return nil
+}
+
+// Store label values. Small fixed sets only, never IDs.
+const (
+	storePostgres = "postgres"
+	storeRedis    = "redis"
+)
+
+func observeStore(m Metrics, store, operation string, started time.Time, err error) {
+	m.ObserveStoreOperation(store, operation, storeResult(err), time.Since(started))
+}
+
+func storeResult(err error) string {
+	switch {
+	case err == nil:
+		return "ok"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case isPermanent(err):
+		return "rejected"
+	default:
+		return "error"
+	}
 }
