@@ -99,13 +99,19 @@ func (h *HeartbeatHandler) HandleRecord(ctx context.Context, key, value []byte) 
 
 	// 4-8. Transactional house identity, liveness, asset ownership and
 	// changed-only capability writes.
-	if err := h.store.ApplyHeartbeat(ctx, hb, receivedAt); err != nil {
+	started := time.Now()
+	err = h.store.ApplyHeartbeat(ctx, hb, receivedAt)
+	observeStore(h.metrics, storePostgres, "apply_heartbeat", started, err)
+	
+	if err != nil {
 		return fmt.Errorf("persist heartbeat for %s: %w", hb.HouseID, err)
 	}
 
 	// 9. Atomic Redis heartbeat update, with the same receive timestamp.
 	status := redisstore.HouseStatus{Status: hb.Status, LastHeartbeatAt: receivedAt}
+	started = time.Now()
 	cameOnline, err := h.cache.UpdateHeartbeat(ctx, hb.GridID, hb.HouseID, status)
+	observeStore(h.metrics, storeRedis, "update_heartbeat", started, err)
 	if err != nil {
 		err = fmt.Errorf("update heartbeat state for %s: %w", hb.HouseID, err)
 		return absorbCacheError(h.policy, h.metrics, h.logger, h.topic, err)
