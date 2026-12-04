@@ -3,6 +3,8 @@ package ingestion
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -160,5 +162,44 @@ func TestMeterHandlerObservesStoreOperations(t *testing.T) {
 		if m.store[want] != 1 {
 			t.Errorf("store operation %q = %d, want 1", want, m.store[want])
 		}
+	}
+}
+
+func TestStoreResultSeparatesStoreTroubleFromOtherErrors(t *testing.T) {
+	for want, err := range map[string]error{
+		"ok":       nil,
+		"rejected": fmt.Errorf("apply: %w", domain.ErrHouseIdentity),
+		"canceled": fmt.Errorf("apply: %w", context.Canceled),
+		"error":    fmt.Errorf("apply: %w", context.DeadlineExceeded),
+	} {
+		if got := storeResult(err); got != want {
+			t.Errorf("storeResult(%v) = %q, want %q", err, got, want)
+		}
+	}
+}
+
+func TestFetchErrorLabelNamesGroupErrors(t *testing.T) {
+	if got := fetchErrorLabel(""); got != "group" {
+		t.Errorf("label = %q, want group", got)
+	}
+	if got := fetchErrorLabel("iot.heartbeats"); got != "iot.heartbeats" {
+		t.Errorf("label = %q, want the topic", got)
+	}
+}
+
+type fakeRegistrar struct{}
+
+func (fakeRegistrar) RegisterHouse(context.Context, domain.HouseRegistration) (string, error) {
+	return "created", nil
+}
+
+func TestActuationHandlerObservesHouseRegistration(t *testing.T) {
+	m := &countingMetrics{}
+	h := NewActuationHandler(fakeRegistrar{}, slog.New(slog.DiscardHandler)).WithMetrics(m)
+	if err := h.HandleRecord(context.Background(), nil, []byte(`{"event_type":"METER_REGISTERED"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.store["postgres/register_house/ok"]; got != 1 {
+		t.Errorf("register_house observations = %d, want 1", got)
 	}
 }

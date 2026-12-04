@@ -1,6 +1,8 @@
 package ingestion
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -71,7 +73,7 @@ type Metrics interface {
 	ObserveCommit(took time.Duration, ok bool)
 	ObserveRebalance(kind string)
 	ObserveCacheDegraded(topic string)
-	// ObserveConsumerLag reports records behind the broker high watermark.
+	// ObserveConsumerLag reports records in the partition not yet committed.
 	ObserveConsumerLag(topic string, partition int32, lag int64)
 	// ForgetPartition drops a partition's series once this instance no longer owns it.
 	ForgetPartition(topic string, partition int32)
@@ -79,7 +81,8 @@ type Metrics interface {
 	SetAssignedPartitions(count int)
 	// AddHandlersInFlight counts partition workers holding a handler slot.
 	AddHandlersInFlight(delta int)
-	// ObserveStoreOperation: store is "postgres" or "redis", result is "ok" or "error".
+	// ObserveStoreOperation: store is "postgres" or "redis", result is "ok",
+	// "rejected", "canceled" or "error".
 	ObserveStoreOperation(store, operation, result string, took time.Duration)
 }
 
@@ -120,9 +123,19 @@ const (
 )
 
 func observeStore(m Metrics, store, operation string, started time.Time, err error) {
-	result := "ok"
-	if err != nil {
-		result = "error"
+	m.ObserveStoreOperation(store, operation, storeResult(err), time.Since(started))
+}
+
+
+func storeResult(err error) string {
+	switch {
+	case err == nil:
+		return "ok"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case isPermanent(err):
+		return "rejected"
+	default:
+		return "error"
 	}
-	m.ObserveStoreOperation(store, operation, result, time.Since(started))
 }

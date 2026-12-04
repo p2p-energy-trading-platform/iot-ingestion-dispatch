@@ -81,11 +81,11 @@ func NewMetrics() *Metrics {
 
 		consumerLag: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Namespace: "iot_ingestion", Name: "consumer_lag",
-			Help: "Records behind the broker high watermark, by topic and partition.",
+			Help: "Records not yet committed, by topic and partition.",
 		}, []string{"topic", "partition"}),
 		fetchErrors: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Namespace: "iot_ingestion", Name: "kafka_fetch_errors_total",
-			Help: "Kafka fetch errors, by topic.",
+			Help: "Kafka fetch errors, by topic (group for consumer-group errors).",
 		}, []string{"topic"}),
 		assignedPartitions: prometheus.NewGauge(prometheus.GaugeOpts{
 			Namespace: "iot_ingestion", Name: "assigned_partitions",
@@ -97,7 +97,7 @@ func NewMetrics() *Metrics {
 		}),
 		storeDuration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Namespace: "iot_ingestion", Name: "store_operation_seconds",
-			Help:    "Postgres and Redis write duration by store, operation and result (ok, error).",
+			Help:    "Postgres and Redis write duration by store, operation and result (ok, rejected, canceled, error).",
 			Buckets: prometheus.ExponentialBuckets(0.001, 2, 14),
 		}, []string{"store", "operation", "result"}),
 
