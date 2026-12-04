@@ -13,9 +13,17 @@ import (
 type countingMetrics struct {
 	NopMetrics
 	degraded map[string]int
+	store    map[string]int
 }
 
 func (m *countingMetrics) ObserveCacheDegraded(topic string) { m.degraded[topic]++ }
+
+func (m *countingMetrics) ObserveStoreOperation(store, op, result string, _ time.Duration) {
+	if m.store == nil {
+		m.store = map[string]int{}
+	}
+	m.store[store+"/"+op+"/"+result]++
+}
 
 func TestMeterHandlerRejectsOversizedRecordBeforeAnyWork(t *testing.T) {
 	w, l := &fakeWriter{}, &fakeLatest{}
@@ -134,5 +142,23 @@ func TestHeartbeatHandlerRejectsOversizedRecord(t *testing.T) {
 	}
 	if len(store.calls) != 0 || len(cache.calls) != 0 {
 		t.Fatal("stores were called for an oversized heartbeat")
+	}
+}
+
+func TestMeterHandlerObservesStoreOperations(t *testing.T) {
+	m := &countingMetrics{degraded: map[string]int{}}
+	h := newTestMeterHandler(&fakeWriter{}, &fakeLatest{}).
+		WithCachePolicy(CacheRequired, "iot.meter-readings", m)
+
+	if err := h.HandleRecord(context.Background(), nil, []byte(validMeterJSON())); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"postgres/insert_meter_reading/ok",
+		"redis/set_latest_if_newer/ok",
+	} {
+		if m.store[want] != 1 {
+			t.Errorf("store operation %q = %d, want 1", want, m.store[want])
+		}
 	}
 }
