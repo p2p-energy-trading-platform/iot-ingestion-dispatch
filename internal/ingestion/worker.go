@@ -93,10 +93,6 @@ type partitionWorker struct {
 	// someone else, and a late commit could move its offset backwards.
 	abandoned atomic.Bool
 
-	// highWatermark is the newest broker high watermark seen for this
-	// partition, used to compute consumer lag.
-	highWatermark atomic.Int64
-
 	batches  chan []*kgo.Record
 	quit     chan struct{} // closed to request a graceful stop
 	stopOnce sync.Once
@@ -121,23 +117,10 @@ func newPartitionWorker(parent context.Context, tp topicPartition, deps workerDe
 
 func (w *partitionWorker) start() { go w.run() }
 
-func (w *partitionWorker) noteHighWatermark(hw int64) { w.highWatermark.Store(hw) }
-
-// observeLag reports how many records the broker has at or beyond nextOffset.
-func (w *partitionWorker) observeLag(nextOffset int64) {
-	lag := w.highWatermark.Load() - nextOffset
-	if lag < 0 {
-		lag = 0
-	}
-	w.metrics().ObserveConsumerLag(w.tp.topic, w.tp.partition, lag)
-}
-
 func (w *partitionWorker) run() {
 	defer close(w.done)
 	defer w.cancel()
 	defer w.retryCancel()
-
-	defer w.metrics().ForgetPartition(w.tp.topic, w.tp.partition)
 
 	// Last line of defence. Handler panics are contained per record in route;
 	// this catches anything else in the loop (the failure recorder, the
@@ -204,8 +187,8 @@ func (w *partitionWorker) processBatch(recs []*kgo.Record) bool {
 
 	w.metrics().AddHandlersInFlight(1)
 	defer func() {
-		<-w.deps.slots
 		w.metrics().AddHandlersInFlight(-1)
+		<-w.deps.slots
 	}()
 
 	processed := 0
@@ -354,8 +337,6 @@ func (w *partitionWorker) commit(recs []*kgo.Record) {
 			"through_offset", recs[len(recs)-1].Offset,
 			"error", err,
 		)
-	} else {
-		w.observeLag(recs[len(recs)-1].Offset + 1)
 	}
 }
 

@@ -188,6 +188,8 @@ func (c *Consumer) Run(ctx context.Context) error {
 	stop := context.AfterFunc(c.fatalCtx, cancel)
 	defer stop()
 
+	go c.reportLag(runCtx)
+
 	for {
 		fetches := c.client.PollFetches(runCtx)
 
@@ -200,7 +202,7 @@ func (c *Consumer) Run(ctx context.Context) error {
 		}
 
 		fetches.EachError(func(topic string, partition int32, err error) {
-			c.config.Metrics.ObserveFetchError(topic)
+			c.config.Metrics.ObserveFetchError(fetchErrorLabel(topic))
 			c.logger.Error("kafka fetch error",
 				"topic", topic, "partition", partition, "error", err)
 		})
@@ -211,6 +213,13 @@ func (c *Consumer) Run(ctx context.Context) error {
 			return c.runResult(ctx)
 		}
 	}
+}
+
+func fetchErrorLabel(topic string) string {
+	if topic == "" {
+		return "group"
+	}
+	return topic
 }
 
 func (c *Consumer) runResult(ctx context.Context) error {
@@ -238,9 +247,6 @@ func (c *Consumer) dispatch(ctx context.Context, fetches kgo.Fetches) error {
 				"partition", tp.String(), "count", len(p.Records))
 			return
 		}
-
-		worker.noteHighWatermark(p.HighWatermark)
-		worker.observeLag(p.Records[0].Offset)
 
 		if err := worker.enqueue(ctx, p.Records); err != nil {
 			if errors.Is(err, errWorkerStopped) {
@@ -319,6 +325,7 @@ func (c *Consumer) takeWorkers(filter map[string][]int32) []*partitionWorker {
 		for tp, w := range c.workers {
 			taken = append(taken, w)
 			delete(c.workers, tp)
+			c.config.Metrics.ForgetPartition(tp.topic, tp.partition)
 		}
 		return taken
 	}
@@ -329,6 +336,7 @@ func (c *Consumer) takeWorkers(filter map[string][]int32) []*partitionWorker {
 			if w, ok := c.workers[tp]; ok {
 				taken = append(taken, w)
 				delete(c.workers, tp)
+				c.config.Metrics.ForgetPartition(tp.topic, tp.partition)
 				c.logger.Info("partition released", "partition", tp.String())
 			}
 		}
