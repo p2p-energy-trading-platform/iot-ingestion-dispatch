@@ -32,6 +32,13 @@ func TestMetricsExposeRequiredSignals(t *testing.T) {
 	m.ObserveRegistryRefresh(false, 0, time.Millisecond)
 	m.SetFailureBacklog(4, 90*time.Second)
 	m.SetDependencyUp("redis", false)
+	m.ObserveConsumerLag("iot.meter-readings", 0, 12)
+	m.ObserveFetchError("iot.heartbeats")
+	m.SetAssignedPartitions(3)
+	m.AddHandlersInFlight(2)
+	m.AddHandlersInFlight(-1)
+	m.ObserveStoreOperation("postgres", "insert_meter_reading", "ok", time.Millisecond)
+	m.ObserveStoreOperation("redis", "set_latest_if_newer", "error", time.Millisecond)
 
 	out := scrape(t, m)
 	for _, want := range []string{
@@ -48,6 +55,12 @@ func TestMetricsExposeRequiredSignals(t *testing.T) {
 		`iot_ingestion_oldest_unresolved_failure_age_seconds 90`,
 		`iot_ingestion_dependency_up{dependency="redis"} 0`,
 		`go_goroutines`,
+		`iot_ingestion_consumer_lag{partition="0",topic="iot.meter-readings"} 12`,
+		`iot_ingestion_kafka_fetch_errors_total{topic="iot.heartbeats"} 1`,
+		`iot_ingestion_assigned_partitions 3`,
+		`iot_ingestion_handlers_in_flight 1`,
+		`iot_ingestion_store_operation_seconds_count{operation="insert_meter_reading",result="ok",store="postgres"} 1`,
+		`iot_ingestion_store_operation_seconds_count{operation="set_latest_if_newer",result="error",store="redis"} 1`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("metrics output is missing %q", want)
@@ -72,5 +85,15 @@ func TestTracingDisabledWithoutEndpoint(t *testing.T) {
 	}
 	if err := stop(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestMetricsForgetPartitionRemovesLagSeries(t *testing.T) {
+	m := NewMetrics()
+	m.ObserveConsumerLag("iot.meter-readings", 1, 5)
+	m.ForgetPartition("iot.meter-readings", 1)
+
+	if out := scrape(t, m); strings.Contains(out, `iot_ingestion_consumer_lag{`) {
+		t.Error("lag series should be removed once the partition is released")
 	}
 }
