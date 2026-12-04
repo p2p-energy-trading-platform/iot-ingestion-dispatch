@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/p2p-energy-trading-platform/iot-ingestion-dispatch/internal/domain"
 )
@@ -26,17 +27,26 @@ type HouseRegistrar interface {
 }
 
 type ActuationHandler struct {
-	store  HouseRegistrar
-	logger *slog.Logger
+	store   HouseRegistrar
+	logger  *slog.Logger
+	metrics Metrics
 }
 
 var _ RecordHandler = (*ActuationHandler)(nil)
 
 func NewActuationHandler(store HouseRegistrar, logger *slog.Logger) *ActuationHandler {
 	return &ActuationHandler{
-		store:  store,
-		logger: logger,
+		store:   store,
+		logger:  logger,
+		metrics: NopMetrics{},
 	}
+}
+
+func (h *ActuationHandler) WithMetrics(m Metrics) *ActuationHandler {
+	if m != nil {
+		h.metrics = m
+	}
+	return h
 }
 
 func (h *ActuationHandler) HandleRecord(ctx context.Context, key, value []byte) error {
@@ -58,6 +68,7 @@ func (h *ActuationHandler) HandleRecord(ctx context.Context, key, value []byte) 
 
 	solar := payload.Data.RatedSolarKw
 
+	started := time.Now()
 	outcome, err := h.store.RegisterHouse(
 		ctx,
 		domain.HouseRegistration{
@@ -68,6 +79,7 @@ func (h *ActuationHandler) HandleRecord(ctx context.Context, key, value []byte) 
 			RatedSolarKw: &solar,
 		},
 	)
+	observeStore(h.metrics, storePostgres, "register_house", started, err)
 	if err != nil {
 		return fmt.Errorf("failed to register house %q from simulation response: %w", payload.Data.HouseID, err)
 	}

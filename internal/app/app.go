@@ -147,7 +147,7 @@ func New(
 	router.Register(config.Kafka.HeartbeatTopic, heartbeatHandler)
 	router.Register(
 		config.Kafka.ActuationResponseTopic,
-		ingestion.NewActuationHandler(postgres, logger),
+		ingestion.NewActuationHandler(postgres, logger).WithMetrics(metrics),
 	)
 
 	securityOpts, err := kafkaSecurityOpts(config.Kafka)
