@@ -2,6 +2,8 @@ module github.com/p2p-energy-trading-platform/iot-ingestion-dispatch
 
 go 1.27
 
+toolchain go1.27.5
+
 require (
 	github.com/cenkalti/backoff/v5 v5.0.3
 	github.com/docker/docker v28.5.1+incompatible
