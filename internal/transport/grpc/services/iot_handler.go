@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"time"
 
-	iotv1 "github.com/p2p-energy-trading-platform/go-sdk/gen/gridx/iot/v1"
+	iotv1 "github.com/p2p-energy-trading-platform/go-sdk/v2/gen/gridx/iot/v1"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
